@@ -31,7 +31,7 @@ A Timed & Freedom study timer plugin for the [Omarchy](https://omarchy.org) shel
 - **`python3`** (standard library only) for the bounded `pomo-state-read` helper
 - **`pipewire` (`pw-play`)** or **`pulseaudio` (`paplay`)** and `sound-theme-freedesktop` (optional, for Timed mode chimes)
 
-No `sudo` or `pkexec` is required.
+Runs entirely in user space with no elevated privileges required.
 
 ## Install
 
