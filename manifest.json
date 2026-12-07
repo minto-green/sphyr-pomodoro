@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "id": "sphyr.pomodoro",
+  "name": "Pomodoro",
+  "version": "1.0.0",
+  "author": "sphyr",
+  "license": "MIT",
+  "description": "Timed & Freedom focus timer for the Omarchy bar with DND, configurable study/break durations, full-screen break screen, 16-week contribution heatmap, and expandable monthly daily stats.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Pomodoro",
+    "description": "Timed & Freedom study timer with break screen, DND, and daily study/break stats",
+    "category": "Time",
+    "defaultSection": "centerBegin",
+    "allowMultiple": false,
+    "defaults": {
+      "focus": 25,
+      "shortBreak": 5,
+      "longBreak": 15,
+      "longEvery": 4,
+      "dnd": true,
+      "overlay": true,
+      "sound": true,
+      "notify": true,
+      "autoStartBreak": true,
+      "autoStartFocus": false,
+      "staleAfter": 30
+    },
+    "schema": [
+      {
+        "key": "focus",
+        "type": "integer",
+        "label": "Focus block (minutes)",
+        "min": 1,
+        "max": 720,
+        "step": 5,
+        "defaultValue": 25
+      },
+      {
+        "key": "shortBreak",
+        "type": "integer",
+        "label": "Short break (minutes)",
+        "min": 1,
+        "max": 180,
+        "step": 1,
+        "defaultValue": 5
+      },
+      {
+        "key": "longBreak",
+        "type": "integer",
+        "label": "Long break (minutes)",
+        "min": 1,
+        "max": 240,
+        "step": 5,
+        "defaultValue": 15
+      },
+      {
+        "key": "longEvery",
+        "type": "integer",
+        "label": "Long break after every N focus blocks",
+        "min": 0,
+        "max": 12,
+        "step": 1,
+        "defaultValue": 4,
+        "description": "0 disables long breaks and session dots."
+      },
+      {
+        "key": "dnd",
+        "type": "boolean",
+        "label": "Silence notifications while studying",
+        "defaultValue": true
+      },
+      {
+        "key": "overlay",
+        "type": "boolean",
+        "label": "Full-screen break screen",
+        "defaultValue": true,
+        "description": "Cover every monitor during breaks so you step away. Esc hides, Space skips or resumes."
+      },
+      {
+        "key": "sound",
+        "type": "boolean",
+        "label": "Chime at the end of a timed block",
+        "defaultValue": true
+      },
+      {
+        "key": "notify",
+        "type": "boolean",
+        "label": "Desktop notification at the end of a timed block",
+        "defaultValue": true
+      },
+      {
+        "key": "autoStartBreak",
+        "type": "boolean",
+        "label": "Start break automatically when focus ends",
+        "defaultValue": true
+      },
+      {
+        "key": "autoStartFocus",
+        "type": "boolean",
+        "label": "Start next focus automatically when break ends",
+        "defaultValue": false
+      },
+      {
+        "key": "staleAfter",
+        "type": "integer",
+        "label": "Drop restored timed block if ended more than N minutes ago",
+        "min": 1,
+        "max": 1440,
+        "step": 5,
+        "defaultValue": 30
+      }
+    ]
+  }
+}
