@@ -2,6 +2,9 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 
 reader_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "pomo-state-read"))
 loader = importlib.machinery.SourceFileLoader("pomo_state_read", reader_path)
@@ -33,4 +36,64 @@ assert out["history"]["2026-12-06"] == {"f": 0, "b": 0, "s": 2}
 
 assert mod.sanitize(b'{"version": 2}') is None
 assert mod.sanitize(b"not-json") is None
+
+# End-to-end symlink and directory verification tests using isolated HOME
+tmp = tempfile.mkdtemp(prefix="sphyr_pomo_sec_")
+try:
+    # 1. Clean HOME: missing state dir returns 0 on read, creates safely on write
+    home_ok = os.path.join(tmp, "home_ok")
+    os.makedirs(home_ok)
+    env_ok = dict(os.environ, HOME=home_ok)
+    r = subprocess.run(["python3", reader_path], env=env_ok, capture_output=True)
+    assert r.returncode == 0 and r.stdout == b""
+
+    w = subprocess.run(["python3", reader_path, "--write"], input=valid, env=env_ok, capture_output=True)
+    assert w.returncode == 0, w.stderr.decode()
+
+    r2 = subprocess.run(["python3", reader_path], env=env_ok, capture_output=True)
+    assert r2.returncode == 0
+    loaded = json.loads(r2.stdout.decode())
+    assert loaded["phase"] == "freedom_focus"
+    assert loaded["history"]["2026-12-07"]["f"] == 7200
+
+    # 2. Symlinked sphyr-pomo directory must be rejected on both read and write
+    home_symdir = os.path.join(tmp, "home_symdir")
+    victim = os.path.join(tmp, "victim")
+    os.makedirs(os.path.join(home_symdir, ".local", "state"))
+    os.makedirs(victim)
+    sentinel = os.path.join(victim, "state.json")
+    with open(sentinel, "w") as f:
+        f.write("UNTOUCHED")
+    os.symlink(victim, os.path.join(home_symdir, ".local", "state", "sphyr-pomo"))
+
+    env_sym = dict(os.environ, HOME=home_symdir)
+    rs = subprocess.run(["python3", reader_path], env=env_sym, capture_output=True)
+    assert rs.returncode == 2
+    ws = subprocess.run(["python3", reader_path, "--write"], input=valid, env=env_sym, capture_output=True)
+    assert ws.returncode == 2
+    with open(sentinel) as f:
+        assert f.read() == "UNTOUCHED"
+
+    # 3. Symlinked parent directory (.local/state) must be rejected on both read and write
+    home_symparent = os.path.join(tmp, "home_symparent")
+    os.makedirs(os.path.join(home_symparent, ".local"))
+    os.symlink(victim, os.path.join(home_symparent, ".local", "state"))
+    env_symp = dict(os.environ, HOME=home_symparent)
+    assert subprocess.run(["python3", reader_path], env=env_symp, capture_output=True).returncode == 2
+    assert subprocess.run(["python3", reader_path, "--write"], input=valid, env=env_symp, capture_output=True).returncode == 2
+
+    # 4. Symlinked state.json inside real dir is rejected on read and safely replaced (target untouched) on write
+    home_symfile = os.path.join(tmp, "home_symfile")
+    sdir = os.path.join(home_symfile, ".local", "state", "sphyr-pomo")
+    os.makedirs(sdir)
+    os.symlink(sentinel, os.path.join(sdir, "state.json"))
+    env_symf = dict(os.environ, HOME=home_symfile)
+    assert subprocess.run(["python3", reader_path], env=env_symf, capture_output=True).returncode == 2
+    assert subprocess.run(["python3", reader_path, "--write"], input=valid, env=env_symf, capture_output=True).returncode == 0
+    with open(sentinel) as f:
+        assert f.read() == "UNTOUCHED"
+    assert not os.path.islink(os.path.join(sdir, "state.json"))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
 print("pomo-state-read tests passed!")

@@ -67,6 +67,8 @@ Item {
   property bool overlayDismissed: false
   property int tipIndex: 0
   property bool hydrated: false
+  property bool persistenceEnabled: false
+  property string readBuffer: ""
   property var history: ({})
   property int historyRevision: 0
   property bool chimeActive: false
@@ -484,9 +486,20 @@ Item {
     })
   }
 
+  function enqueueWrite(payload) {
+    if (!persistenceEnabled || !stateReaderPath) return
+    if (stateWriter.running) {
+      stateWriter.pendingPayload = payload
+      return
+    }
+    stateWriter.payload = payload
+    stateWriter.stdinEnabled = true
+    stateWriter.running = true
+  }
+
   function persist() {
-    if (!hydrated) return
-    stateFile.setText(JSON.stringify({
+    if (!hydrated || !persistenceEnabled) return
+    enqueueWrite(JSON.stringify({
       version: 1,
       mode: mode,
       phase: phase,
@@ -502,13 +515,14 @@ Item {
       dndApplied: dndApplied,
       tipIndex: tipIndex,
       history: history
-    }, null, 2) + "\n")
+    }) + "\n")
   }
 
-  function hydrate(raw) {
+  function hydrate(raw, pathVerified) {
     if (hydrated) return
-    var s = Pomo.parseState(raw)
+    var s = pathVerified ? Pomo.parseState(raw) : null
     hydrated = true
+    persistenceEnabled = pathVerified === true
     if (!s) return
 
     mode = s.mode === "freedom" ? "freedom" : "timed"
@@ -563,36 +577,56 @@ Item {
     persist()
   }
 
-  FileView {
-    id: stateFile
-    path: root.statePath
-    preload: false
-    watchChanges: false
-    atomicWrites: true
-    printErrors: false
-  }
-
   Process {
     id: stateReader
     command: ["python3", root.stateReaderPath]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.hydrate(text)
+      onStreamFinished: root.readBuffer = text
+    }
+    onExited: function(exitCode) {
+      root.hydrate(exitCode === 0 ? root.readBuffer : "", exitCode === 0)
+      root.readBuffer = ""
+    }
+  }
+
+  Process {
+    id: stateWriter
+    property string payload: ""
+    property string pendingPayload: ""
+    command: ["python3", root.stateReaderPath, "--write"]
+    onStarted: {
+      if (stdinEnabled) {
+        write(payload)
+        payload = ""
+        stdinEnabled = false
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.persistenceEnabled = false
+        pendingPayload = ""
+        return
+      }
+      if (pendingPayload !== "") {
+        var next = pendingPayload
+        pendingPayload = ""
+        root.enqueueWrite(next)
+      }
     }
   }
 
   Timer {
     id: hydrateFallback
     interval: 5000
-    onTriggered: root.hydrate("")
+    onTriggered: root.hydrate("", false)
   }
 
   Component.onCompleted: {
-    Quickshell.execDetached(["mkdir", "-p", root.stateDir])
     hydrateFallback.start()
     Qt.callLater(function() {
       if (root.stateReaderPath) stateReader.running = true
-      else root.hydrate("")
+      else root.hydrate("", false)
     })
   }
 
