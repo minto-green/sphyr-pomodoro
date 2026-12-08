@@ -14,9 +14,17 @@ A Timed & Freedom study timer plugin for the [Omarchy](https://omarchy.org) shel
   - **Screen**: Toggles the multi-monitor full-screen break overlay (`Esc` hides without stopping the timer; `Space` / `Enter` skips timed breaks or resumes Freedom study).
   - **Chime** *(Timed mode only)*: Plays a sequential repeating alarm (`alarm-clock-elapsed.oga`) when a timed block ends until acknowledged or silenced — never overlaps and stops immediately on interaction. Hidden in Freedom mode since breaks are indefinite.
   - **Alerts**: Sends a desktop notification when a timed block ends.
+- **Weekly Streaks, Streak Freezes & Tiers (`10`–`300`)**:
+  - Tracks consecutive study days (days with `>= 1m` focus) with a **Mon–Sun weekly strip**, active flame badge, and personal best.
+  - Earns **`+1` Streak Freeze every 3 study days** (up to `3` stored) and automatically consumes a freeze on a missed day so taking a day off preserves your streak.
+  - Flame badge and progress bar upgrade across milestones: **`10` → `30` → `50` → `100` → `150` → `300`**.
+- **Taskpad Tab with Tags, Daily Lookback & 30-Day Pie Chart**:
+  - Add tasks for today with preset or custom tags (`#Study`, `#Code`, `#Work`, `#Reading`, `#Writing`, `#Admin`, or custom `#tags`) and check them off as completed.
+  - Step backward across dates (or jump from any day in Stats) to review tasks completed on that date, and carry over unfinished tasks from yesterday in one click.
+  - Built-in **Past 30 Days by Tag** donut/pie chart showing your completed task breakdown across the trailing month.
 - **16-Week Contribution Heatmap & Monthly Stats**:
-  - Persists daily study seconds, break seconds, and completed session counts to `~/.local/state/sphyr-pomo/state.json` (read through a bounded `O_NOFOLLOW` helper).
-  - Expandable **Stats** drawer showing a 16-week study-hours heatmap, month selector (`‹ Month YYYY ›`), monthly study & break totals, and expandable day-by-day rows.
+  - Persists daily study/break time, streak freezes, and tagged tasks to `~/.local/state/sphyr-pomo/state.json` (read and written atomically through the bounded `O_NOFOLLOW` helper `pomo-state-read`).
+  - **Stats** tab combining weekly streaks, freeze bank, 16-week contribution heatmap, month selector (`‹ Month YYYY ›`), and expandable day-by-day rows linking directly to that day's completed tasks.
 - **Theme-Adaptive**: All colors, surfaces, borders, corner radii, and heatmap intensity levels follow your active Omarchy theme live.
 
 ## Snapshots
@@ -84,8 +92,8 @@ omarchy-shell sphyr-pomo focus 90
 omarchy-shell sphyr-pomo shortBreak 10 | longBreak 20
 omarchy-shell sphyr-pomo freedom | freedomBreak
 omarchy-shell sphyr-pomo hideBreak | showBreak | stopChime
-omarchy-shell shell toggle sphyr.pomodoro
-omarchy-shell shell openStats sphyr.pomodoro
+omarchy-shell sphyr-pomo addTask "Finish chapter 3" Study | tasksList ""
+omarchy-shell sphyr.pomodoro open | openTasks | openStats | close
 ```
 
 ## Development & Tests

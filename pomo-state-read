@@ -15,15 +15,20 @@ import secrets
 import stat
 import sys
 
-MAX_BYTES = 128 * 1024
+MAX_BYTES = 256 * 1024
 STATE_SUBPATH = (".local", "state", "sphyr-pomo")
 STATE_FILE = "state.json"
 
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 MS_MAX = 7 * 24 * 60 * 60 * 1000
 SEC_DAY_MAX = 2 * 24 * 60 * 60
 EPOCH_MS_MAX = 2 ** 53
 MAX_HISTORY_DAYS = 730
+MAX_TASK_DAYS = 365
+MAX_TASKS_PER_DAY = 100
+MAX_TASK_TITLE = 140
+MAX_TASK_TAG = 32
 
 
 def reject(reason):
@@ -225,14 +230,81 @@ def sanitize_history(raw_hist):
         f_sec = as_int(v.get("f", 0), 0, SEC_DAY_MAX)
         b_sec = as_int(v.get("b", 0), 0, SEC_DAY_MAX)
         s_cnt = as_int(v.get("s", 0), 0, 1000)
+        frozen = as_bool(v.get("z")) is True
         if f_sec is None:
             f_sec = 0
         if b_sec is None:
             b_sec = 0
         if s_cnt is None:
             s_cnt = 0
-        if f_sec > 0 or b_sec > 0 or s_cnt > 0:
-            clean[k] = {"f": f_sec, "b": b_sec, "s": s_cnt}
+        if f_sec > 0 or b_sec > 0 or s_cnt > 0 or frozen:
+            entry = {"f": f_sec, "b": b_sec, "s": s_cnt}
+            if frozen:
+                entry["z"] = True
+            clean[k] = entry
+    return clean
+
+
+def sanitize_tasks(raw_tasks):
+    if not isinstance(raw_tasks, dict):
+        return None
+    clean = {}
+    for k in sorted(raw_tasks.keys())[-MAX_TASK_DAYS:]:
+        if not isinstance(k, str) or not DAY_RE.match(k):
+            continue
+        raw_list = raw_tasks.get(k)
+        if not isinstance(raw_list, list):
+            continue
+        items = []
+        for item in raw_list[:MAX_TASKS_PER_DAY]:
+            if not isinstance(item, dict):
+                continue
+            tid = item.get("id")
+            if not isinstance(tid, str) or not TASK_ID_RE.match(tid):
+                continue
+            raw_title = item.get("title")
+            if not isinstance(raw_title, str):
+                continue
+            title = " ".join(raw_title.split())[:MAX_TASK_TITLE]
+            if not title:
+                continue
+            raw_tag = item.get("tag")
+            tag = " ".join(raw_tag.split())[:MAX_TASK_TAG] if isinstance(raw_tag, str) else ""
+            done = as_bool(item.get("done", False))
+            if done is None:
+                done = False
+            created_at = as_int(item.get("createdAt", 0), 0, EPOCH_MS_MAX)
+            if created_at is None:
+                created_at = 0
+            done_at = as_int(item.get("doneAt", 0), 0, EPOCH_MS_MAX) if done else 0
+            if done_at is None:
+                done_at = 0
+            items.append({
+                "id": tid,
+                "title": title,
+                "tag": tag,
+                "done": done,
+                "createdAt": created_at,
+                "doneAt": done_at,
+            })
+        if items:
+            clean[k] = items
+    return clean
+
+
+def sanitize_tags(raw_tags):
+    if not isinstance(raw_tags, list):
+        return None
+    clean = []
+    seen = set()
+    for raw in raw_tags[:32]:
+        if not isinstance(raw, str):
+            continue
+        tag = " ".join(raw.split())[:MAX_TASK_TAG]
+        if not tag or tag.lower() in seen:
+            continue
+        seen.add(tag.lower())
+        clean.append(tag)
     return clean
 
 
@@ -264,6 +336,8 @@ def sanitize(raw):
         "dndApplied": as_bool(data.get("dndApplied")),
         "tipIndex": as_int(data.get("tipIndex"), 0, 1000000),
         "history": sanitize_history(data.get("history")),
+        "tasks": sanitize_tasks(data.get("tasks")),
+        "tags": sanitize_tags(data.get("tags")),
     }
     out = {"version": 1}
     for key, value in fields.items():

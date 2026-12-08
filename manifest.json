@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "sphyr.pomodoro",
   "name": "Pomodoro",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "sphyr",
   "license": "MIT",
-  "description": "Timed & Freedom focus timer for the Omarchy bar with DND, configurable study/break durations, full-screen break screen, 16-week contribution heatmap, and expandable monthly daily stats.",
+  "description": "Timed & Freedom focus timer for the Omarchy bar with weekly streaks, earned streak freezes (10–300 tiers), a tagged daily Taskpad with 30-day pie chart, DND, break screen, and 16-week contribution heatmap.",
   "kinds": [
     "service",
     "bar-widget"

@@ -211,11 +211,14 @@ function cloneHistory(history) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue
     var v = history[k]
     if (!v || typeof v !== "object") continue
-    out[k] = {
-      f: Math.max(0, Math.round(Number(v.f) || 0)),
-      b: Math.max(0, Math.round(Number(v.b) || 0)),
-      s: Math.max(0, Math.round(Number(v.s) || 0))
-    }
+    var f = Math.max(0, Math.round(Number(v.f) || 0))
+    var b = Math.max(0, Math.round(Number(v.b) || 0))
+    var s = Math.max(0, Math.round(Number(v.s) || 0))
+    var z = v.z === true
+    if (f <= 0 && b <= 0 && s <= 0 && !z) continue
+    var entry = { f: f, b: b, s: s }
+    if (z) entry.z = true
+    out[k] = entry
   }
   return out
 }
@@ -227,6 +230,7 @@ function addHistorySeconds(history, dateKey, focusSec, breakSec, sessionsDelta) 
   cur.f = Math.max(0, cur.f + Math.max(0, Math.round(Number(focusSec) || 0)))
   cur.b = Math.max(0, cur.b + Math.max(0, Math.round(Number(breakSec) || 0)))
   cur.s = Math.max(0, cur.s + Math.max(0, Math.round(Number(sessionsDelta) || 0)))
+  if (cur.f >= STREAK_MIN_FOCUS_SEC && cur.z) delete cur.z
   next[dateKey] = cur
 
   // Prune entries older than 730 days to keep state bounded.
@@ -240,11 +244,12 @@ function addHistorySeconds(history, dateKey, focusSec, breakSec, sessionsDelta) 
 
 function dayEntry(history, dateKey) {
   var v = history && dateKey ? history[dateKey] : null
-  if (!v || typeof v !== "object") return { f: 0, b: 0, s: 0 }
+  if (!v || typeof v !== "object") return { f: 0, b: 0, s: 0, z: false }
   return {
     f: Math.max(0, Math.round(Number(v.f) || 0)),
     b: Math.max(0, Math.round(Number(v.b) || 0)),
-    s: Math.max(0, Math.round(Number(v.s) || 0))
+    s: Math.max(0, Math.round(Number(v.s) || 0)),
+    z: v.z === true
   }
 }
 
@@ -279,7 +284,7 @@ function buildHeatmapWeeks(history, todayDate, numWeeks) {
       var cellDate = new Date(startMonday.getFullYear(), startMonday.getMonth(), startMonday.getDate() + w * 7 + d, 12, 0, 0, 0)
       var key = todayKey(cellDate)
       var isFuture = cellDate.getTime() > today.getTime()
-      var entry = isFuture ? { f: 0, b: 0, s: 0 } : dayEntry(history, key)
+      var entry = isFuture ? { f: 0, b: 0, s: 0, z: false } : dayEntry(history, key)
       col.push({
         dateKey: key,
         year: cellDate.getFullYear(),
@@ -288,6 +293,7 @@ function buildHeatmapWeeks(history, todayDate, numWeeks) {
         focusSec: entry.f,
         breakSec: entry.b,
         sessions: entry.s,
+        frozen: !isFuture && entry.z && entry.f < STREAK_MIN_FOCUS_SEC,
         level: isFuture ? 0 : intensityLevel(entry.f),
         isFuture: isFuture,
         isToday: key === todayStr
@@ -296,6 +302,516 @@ function buildHeatmapWeeks(history, todayDate, numWeeks) {
     weeks.push(col)
   }
   return weeks
+}
+
+// ---- Streaks, earned freezes (1 per 3 study days, cap 3), & tier milestones
+
+var STREAK_MIN_FOCUS_SEC = 60
+var FREEZE_EARN_EVERY = 3
+var FREEZE_MAX = 3
+var STREAK_TIERS = [
+  { min: 300, key: "300", color: "#FACC15" },
+  { min: 150, key: "150", color: "#38BDF8" },
+  { min: 100, key: "100", color: "#A855F7" },
+  { min: 50,  key: "50",  color: "#EC4899" },
+  { min: 30,  key: "30",  color: "#EF4444" },
+  { min: 10,  key: "10",  color: "#F97316" }
+]
+
+function normalizeNoonDate(date) {
+  var d = date ? new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0, 0) : new Date()
+  d.setHours(12, 0, 0, 0)
+  return d
+}
+
+function shiftDate(date, deltaDays) {
+  var d = normalizeNoonDate(date)
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + deltaDays, 12, 0, 0, 0)
+}
+
+function streakTier(days) {
+  var n = Math.max(0, Math.round(Number(days) || 0))
+  for (var i = 0; i < STREAK_TIERS.length; i++) {
+    var t = STREAK_TIERS[i]
+    if (n >= t.min) {
+      var nextTarget = i > 0 ? STREAK_TIERS[i - 1].min : 0
+      var span = nextTarget > 0 ? (nextTarget - t.min) : 1
+      return {
+        level: t.min,
+        key: t.key,
+        color: t.color,
+        active: true,
+        nextTarget: nextTarget,
+        remaining: nextTarget > 0 ? Math.max(0, nextTarget - n) : 0,
+        progress: nextTarget > 0 ? Math.min(1, Math.max(0, (n - t.min) / span)) : 1
+      }
+    }
+  }
+  return {
+    level: n > 0 ? 1 : 0,
+    key: n > 0 ? "1" : "0",
+    color: n > 0 ? "#F59E0B" : "",
+    active: n > 0,
+    nextTarget: 10,
+    remaining: Math.max(0, 10 - n),
+    progress: n > 0 ? Math.min(1, n / 10) : 0
+  }
+}
+
+// Chronologically evaluates `history` up through yesterday, spending earned
+// freezes automatically on missed days and marking them with `z: true`.
+function reconcileFreezes(history, todayDate) {
+  var next = cloneHistory(history)
+  var today = normalizeNoonDate(todayDate)
+  var todayStr = todayKey(today)
+  var yesterday = shiftDate(today, -1)
+
+  var keys = Object.keys(next).sort()
+  var firstStudyKey = ""
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i] < todayStr && next[keys[i]].f >= STREAK_MIN_FOCUS_SEC) {
+      firstStudyKey = keys[i]
+      break
+    }
+  }
+
+  var streak = 0
+  var best = 0
+  var freezes = 0
+  var earnCounter = 0
+  var changed = false
+
+  if (firstStudyKey) {
+    var cur = parseDateKey(firstStudyKey)
+    while (cur && cur.getTime() <= yesterday.getTime()) {
+      var k = todayKey(cur)
+      var entry = next[k]
+      var studied = !!(entry && entry.f >= STREAK_MIN_FOCUS_SEC)
+      if (studied) {
+        streak += 1
+        earnCounter += 1
+        if (earnCounter >= FREEZE_EARN_EVERY) {
+          if (freezes < FREEZE_MAX) freezes += 1
+          earnCounter = 0
+        }
+        if (streak > best) best = streak
+        if (entry.z) {
+          delete entry.z
+          changed = true
+        }
+      } else if (streak > 0) {
+        if (entry && entry.z) {
+          if (freezes > 0) freezes -= 1
+        } else if (freezes > 0) {
+          freezes -= 1
+          next[k] = entry ? { f: entry.f, b: entry.b, s: entry.s, z: true } : { f: 0, b: 0, s: 0, z: true }
+          changed = true
+        } else {
+          streak = 0
+          earnCounter = 0
+        }
+      } else if (entry && entry.z) {
+        delete entry.z
+        if (entry.f === 0 && entry.b === 0 && entry.s === 0) delete next[k]
+        changed = true
+      }
+      cur = shiftDate(cur, 1)
+    }
+  }
+
+  // Prune if freezes added past 730 days
+  var finalKeys = Object.keys(next).sort()
+  if (finalKeys.length > 730) {
+    var drop = finalKeys.length - 730
+    for (var j = 0; j < drop; j++) delete next[finalKeys[j]]
+  }
+
+  return {
+    history: next,
+    changed: changed,
+    streakThroughYesterday: streak,
+    bestBeforeToday: best,
+    freezesBeforeToday: freezes,
+    earnBeforeToday: earnCounter,
+    firstStudyKey: firstStudyKey
+  }
+}
+
+function computeStreakStats(history, todayDate) {
+  var today = normalizeNoonDate(todayDate)
+  var todayStr = todayKey(today)
+  var rec = reconcileFreezes(history, today)
+  var hist = rec.history
+  var todayItem = dayEntry(hist, todayStr)
+  var studiedToday = todayItem.f >= STREAK_MIN_FOCUS_SEC
+
+  var currentStreak = studiedToday ? (rec.streakThroughYesterday + 1) : rec.streakThroughYesterday
+  var bestStreak = Math.max(rec.bestBeforeToday, currentStreak)
+  var freezes = rec.freezesBeforeToday
+  var freezeProgress = rec.earnBeforeToday
+  if (studiedToday) {
+    freezeProgress += 1
+    if (freezeProgress >= FREEZE_EARN_EVERY) {
+      if (freezes < FREEZE_MAX) freezes += 1
+      freezeProgress = 0
+    }
+  }
+
+  var mondayOffset = (today.getDay() + 6) % 7
+  var thisMonday = shiftDate(today, -mondayOffset)
+  var firstActiveKey = rec.firstStudyKey || (studiedToday ? todayStr : "")
+  var weekDays = []
+  var weekFocusSec = 0
+  var weekStudyDays = 0
+
+  for (var d = 0; d < 7; d++) {
+    var cellDate = shiftDate(thisMonday, d)
+    var key = todayKey(cellDate)
+    var isFuture = cellDate.getTime() > today.getTime()
+    var isToday = key === todayStr
+    var e = isFuture ? { f: 0, b: 0, s: 0, z: false } : dayEntry(hist, key)
+    var status = "empty"
+    if (isFuture) {
+      status = "future"
+    } else if (e.f >= STREAK_MIN_FOCUS_SEC) {
+      status = "studied"
+      weekStudyDays += 1
+    } else if (e.z) {
+      status = "frozen"
+    } else if (isToday) {
+      status = "today"
+    } else if (firstActiveKey && key >= firstActiveKey) {
+      status = "missed"
+    }
+    if (!isFuture) weekFocusSec += e.f
+    weekDays.push({
+      dateKey: key,
+      day: cellDate.getDate(),
+      month: cellDate.getMonth(),
+      year: cellDate.getFullYear(),
+      weekdayIndex: d,
+      focusSec: e.f,
+      status: status,
+      isToday: isToday,
+      isFuture: isFuture
+    })
+  }
+
+  return {
+    currentStreak: currentStreak,
+    bestStreak: bestStreak,
+    studiedToday: studiedToday,
+    freezes: freezes,
+    maxFreezes: FREEZE_MAX,
+    freezeProgress: freezeProgress,
+    freezeEarnEvery: FREEZE_EARN_EVERY,
+    daysToNextFreeze: FREEZE_EARN_EVERY - freezeProgress,
+    tier: streakTier(currentStreak),
+    weekDays: weekDays,
+    weekFocusSec: weekFocusSec,
+    weekStudyDays: weekStudyDays
+  }
+}
+
+// ---- Daily Taskpad, Tags & 30-Day Pie Chart
+
+var DEFAULT_TAGS = ["Study", "Code", "Work", "Reading", "Writing", "Admin"]
+var TAG_COLORS = ["#60A5FA", "#34D399", "#F59E0B", "#F472B6", "#A78BFA", "#FB7185", "#2DD4BF", "#FBBF24"]
+
+function normalizeTaskTitle(title) {
+  return String(title || "").replace(/\s+/g, " ").trim().slice(0, 140)
+}
+
+function normalizeTag(tag) {
+  return String(tag || "").replace(/\s+/g, " ").trim().slice(0, 32)
+}
+
+function tagColor(tag) {
+  var norm = normalizeTag(tag)
+  if (!norm) return TAG_COLORS[0]
+  var lower = norm.toLowerCase()
+  for (var i = 0; i < DEFAULT_TAGS.length; i++) {
+    if (DEFAULT_TAGS[i].toLowerCase() === lower) return TAG_COLORS[i % TAG_COLORS.length]
+  }
+  var hash = 0
+  for (var j = 0; j < lower.length; j++) {
+    hash = ((hash << 5) - hash + lower.charCodeAt(j)) | 0
+  }
+  return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length]
+}
+
+function cloneTagList(list) {
+  if (!Array.isArray(list)) return null
+  var out = []
+  var seen = {}
+  for (var i = 0; i < list.length && out.length < 32; i++) {
+    var norm = normalizeTag(list[i])
+    if (!norm) continue
+    var low = norm.toLowerCase()
+    if (seen[low]) continue
+    seen[low] = true
+    out.push(norm)
+  }
+  return out
+}
+
+function addSavedTag(savedTags, tasksMap, tag, todayDate, daysWindow) {
+  var norm = normalizeTag(tag)
+  var base = Array.isArray(savedTags) ? cloneTagList(savedTags) : recentTaskTags(tasksMap, todayDate, daysWindow)
+  if (!norm) return base
+  var low = norm.toLowerCase()
+  for (var i = 0; i < base.length; i++) {
+    if (base[i].toLowerCase() === low) return base
+  }
+  if (base.length < 32) base.push(norm)
+  return base
+}
+
+function removeSavedTag(savedTags, tasksMap, tag, todayDate, daysWindow) {
+  var norm = normalizeTag(tag)
+  var base = Array.isArray(savedTags) ? cloneTagList(savedTags) : recentTaskTags(tasksMap, todayDate, daysWindow)
+  if (!norm) return base
+  var low = norm.toLowerCase()
+  var next = []
+  for (var i = 0; i < base.length; i++) {
+    if (base[i].toLowerCase() !== low) next.push(base[i])
+  }
+  return next
+}
+
+function cloneTasks(tasksMap) {
+  var out = {}
+  if (!tasksMap || typeof tasksMap !== "object") return out
+  var keys = Object.keys(tasksMap).sort()
+  if (keys.length > 365) keys = keys.slice(keys.length - 365)
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i]
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue
+    var list = tasksMap[k]
+    if (!Array.isArray(list)) continue
+    var cleanList = []
+    for (var j = 0; j < list.length && cleanList.length < 100; j++) {
+      var item = list[j]
+      if (!item || typeof item !== "object") continue
+      var id = String(item.id || "")
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) continue
+      var title = normalizeTaskTitle(item.title)
+      if (!title) continue
+      var done = item.done === true
+      cleanList.push({
+        id: id,
+        title: title,
+        tag: normalizeTag(item.tag),
+        done: done,
+        createdAt: Math.max(0, Math.round(Number(item.createdAt) || 0)),
+        doneAt: done ? Math.max(0, Math.round(Number(item.doneAt) || 0)) : 0
+      })
+    }
+    if (cleanList.length > 0) out[k] = cleanList
+  }
+  return out
+}
+
+function makeTaskId(nowMs, existingList) {
+  var base = "t" + Math.max(1, Math.round(Number(nowMs) || Date.now())).toString(36)
+  var suffix = 0
+  var used = {}
+  if (Array.isArray(existingList)) {
+    for (var i = 0; i < existingList.length; i++) used[existingList[i].id] = true
+  }
+  var candidate = base
+  while (used[candidate]) {
+    suffix += 1
+    candidate = base + "_" + suffix
+  }
+  return candidate.slice(0, 32)
+}
+
+function addTask(tasksMap, dateKey, title, tag, nowMs) {
+  var cleanTitle = normalizeTaskTitle(title)
+  if (!cleanTitle || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ""))) return cloneTasks(tasksMap)
+  var next = cloneTasks(tasksMap)
+  var list = next[dateKey] ? next[dateKey].slice() : []
+  if (list.length >= 100) return next
+  var ts = Math.max(0, Math.round(Number(nowMs) || Date.now()))
+  list.push({
+    id: makeTaskId(ts, list),
+    title: cleanTitle,
+    tag: normalizeTag(tag),
+    done: false,
+    createdAt: ts,
+    doneAt: 0
+  })
+  next[dateKey] = list
+  return next
+}
+
+function toggleTask(tasksMap, dateKey, taskId, nowMs) {
+  var next = cloneTasks(tasksMap)
+  var list = next[dateKey]
+  if (!Array.isArray(list)) return next
+  var ts = Math.max(0, Math.round(Number(nowMs) || Date.now()))
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === taskId) {
+      var newDone = !list[i].done
+      list[i].done = newDone
+      list[i].doneAt = newDone ? ts : 0
+      break
+    }
+  }
+  return next
+}
+
+function updateTaskTag(tasksMap, dateKey, taskId, tag) {
+  var next = cloneTasks(tasksMap)
+  var list = next[dateKey]
+  if (!Array.isArray(list)) return next
+  var cleanTag = normalizeTag(tag)
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === taskId) {
+      list[i].tag = cleanTag
+      break
+    }
+  }
+  return next
+}
+
+function deleteTask(tasksMap, dateKey, taskId) {
+  var next = cloneTasks(tasksMap)
+  var list = next[dateKey]
+  if (!Array.isArray(list)) return next
+  var filtered = []
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id !== taskId) filtered.push(list[i])
+  }
+  if (filtered.length > 0) next[dateKey] = filtered
+  else delete next[dateKey]
+  return next
+}
+
+function carryOverUnfinished(tasksMap, fromDateKey, toDateKey, nowMs) {
+  var next = cloneTasks(tasksMap)
+  var src = next[fromDateKey]
+  if (!Array.isArray(src) || !/^\d{4}-\d{2}-\d{2}$/.test(String(toDateKey || "")) || fromDateKey === toDateKey) {
+    return next
+  }
+  var dst = next[toDateKey] ? next[toDateKey].slice() : []
+  var existingKeys = {}
+  for (var i = 0; i < dst.length; i++) {
+    existingKeys[dst[i].title.toLowerCase() + "\0" + dst[i].tag.toLowerCase()] = true
+  }
+  var ts = Math.max(0, Math.round(Number(nowMs) || Date.now()))
+  for (var j = 0; j < src.length && dst.length < 100; j++) {
+    var item = src[j]
+    if (item.done) continue
+    var sig = item.title.toLowerCase() + "\0" + item.tag.toLowerCase()
+    if (existingKeys[sig]) continue
+    existingKeys[sig] = true
+    dst.push({
+      id: makeTaskId(ts + j, dst),
+      title: item.title,
+      tag: item.tag,
+      done: false,
+      createdAt: ts,
+      doneAt: 0
+    })
+  }
+  if (dst.length > 0) next[toDateKey] = dst
+  return next
+}
+
+function dayTaskSummary(tasksMap, dateKey) {
+  var raw = tasksMap && dateKey && Array.isArray(tasksMap[dateKey]) ? tasksMap[dateKey] : []
+  var pending = []
+  var completed = []
+  for (var i = 0; i < raw.length; i++) {
+    var item = raw[i]
+    if (item.done) completed.push(item)
+    else pending.push(item)
+  }
+  var ordered = pending.concat(completed)
+  return {
+    total: ordered.length,
+    done: completed.length,
+    pending: pending.length,
+    items: ordered
+  }
+}
+
+function recentTaskTags(tasksMap, todayDate, daysWindow, savedTags) {
+  if (Array.isArray(savedTags)) return cloneTagList(savedTags)
+  var win = Math.max(1, Math.round(Number(daysWindow) || 30))
+  var today = normalizeNoonDate(todayDate)
+  var seen = {}
+  var result = []
+  function pushTag(label) {
+    var norm = normalizeTag(label)
+    if (!norm) return
+    var low = norm.toLowerCase()
+    if (seen[low]) return
+    seen[low] = true
+    result.push(norm)
+  }
+  for (var i = 0; i < DEFAULT_TAGS.length; i++) pushTag(DEFAULT_TAGS[i])
+  for (var d = 0; d < win; d++) {
+    var key = todayKey(shiftDate(today, -d))
+    var list = tasksMap && tasksMap[key]
+    if (!Array.isArray(list)) continue
+    for (var j = 0; j < list.length; j++) pushTag(list[j].tag)
+  }
+  return result
+}
+
+function monthlyTagPie(tasksMap, todayDate, daysWindow) {
+  var win = Math.max(1, Math.round(Number(daysWindow) || 30))
+  var today = normalizeNoonDate(todayDate)
+  var buckets = {}
+  var totalDone = 0
+
+  for (var d = 0; d < win; d++) {
+    var key = todayKey(shiftDate(today, -d))
+    var list = tasksMap && tasksMap[key]
+    if (!Array.isArray(list)) continue
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i]
+      if (!item || !item.done) continue
+      var tag = normalizeTag(item.tag) || "Untagged"
+      var low = tag.toLowerCase()
+      if (!buckets[low]) buckets[low] = { tag: tag, count: 0, color: tagColor(tag) }
+      buckets[low].count += 1
+      totalDone += 1
+    }
+  }
+
+  var entries = []
+  for (var k in buckets) entries.push(buckets[k])
+  entries.sort(function(a, b) {
+    if (b.count !== a.count) return b.count - a.count
+    return a.tag.localeCompare(b.tag)
+  })
+
+  var cursorAngle = -Math.PI / 2
+  var slices = []
+  for (var s = 0; s < entries.length; s++) {
+    var e = entries[s]
+    var frac = totalDone > 0 ? (e.count / totalDone) : 0
+    var sweep = frac * Math.PI * 2
+    slices.push({
+      tag: e.tag,
+      count: e.count,
+      pct: Math.round(frac * 100),
+      fraction: frac,
+      color: e.color,
+      startAngle: cursorAngle,
+      endAngle: cursorAngle + sweep
+    })
+    cursorAngle += sweep
+  }
+
+  return {
+    totalDone: totalDone,
+    slices: slices
+  }
 }
 
 // Returns monthly totals and newest-first day entries for the selected (year, month).

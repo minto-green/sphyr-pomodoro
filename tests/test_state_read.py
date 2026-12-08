@@ -23,7 +23,18 @@ valid = json.dumps({
         "2026-12-07": {"f": 7200, "b": 1200, "s": 3},
         "bad-key": {"f": 100, "b": 0, "s": 1},
         "2026-12-06": {"f": -5, "b": 99999999, "s": 2},
+        "2026-12-05": {"f": 0, "b": 0, "s": 0, "z": True},
     },
+    "tasks": {
+        "2026-12-07": [
+            {"id": "t1", "title": "  Finish   chapter 3 ", "tag": "Study", "done": True, "createdAt": 1796620000000, "doneAt": 1796620300000},
+            {"id": "bad id with spaces", "title": "Skip", "tag": "Code", "done": False},
+            {"id": "t2", "title": "   ", "tag": "Code", "done": False},
+            {"id": "t3", "title": "Draft PR", "tag": "", "done": False, "createdAt": 1796620100000, "doneAt": 123},
+        ],
+        "not-a-date": [{"id": "t4", "title": "X", "tag": "Work", "done": False}],
+    },
+    "tags": ["Study", "  Code ", "study", "", "Custom Tag"],
 }).encode("utf-8")
 
 out = mod.sanitize(valid)
@@ -33,6 +44,13 @@ assert "2026-12-07" in out["history"]
 assert out["history"]["2026-12-07"] == {"f": 7200, "b": 1200, "s": 3}
 assert "bad-key" not in out["history"]
 assert out["history"]["2026-12-06"] == {"f": 0, "b": 0, "s": 2}
+assert out["history"]["2026-12-05"] == {"f": 0, "b": 0, "s": 0, "z": True}
+assert "not-a-date" not in out["tasks"]
+assert len(out["tasks"]["2026-12-07"]) == 2
+assert out["tasks"]["2026-12-07"][0]["title"] == "Finish chapter 3"
+assert out["tasks"]["2026-12-07"][1]["tag"] == ""
+assert out["tasks"]["2026-12-07"][1]["doneAt"] == 0
+assert out["tags"] == ["Study", "Code", "Custom Tag"]
 
 assert mod.sanitize(b'{"version": 2}') is None
 assert mod.sanitize(b"not-json") is None

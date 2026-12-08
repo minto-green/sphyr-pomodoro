@@ -71,6 +71,10 @@ Item {
   property string readBuffer: ""
   property var history: ({})
   property int historyRevision: 0
+  property var tasks: ({})
+  property int tasksRevision: 0
+  property var savedTags: null
+  property string currentDayKey: Pomo.todayKey()
   property bool chimeActive: false
   property string chimePath: ""
   property int chimeRemaining: 0
@@ -108,6 +112,16 @@ Item {
   readonly property int todayFocusSeconds: todayStats.f
   readonly property int todayBreakSeconds: todayStats.b
   readonly property int todayCount: todayStats.s
+  readonly property var streakStats: {
+    var _rev = historyRevision
+    var _day = currentDayKey
+    return Pomo.computeStreakStats(history, Pomo.parseDateKey(_day) || new Date())
+  }
+  readonly property var todayTaskSummary: {
+    var _trev = tasksRevision
+    var _day = currentDayKey
+    return Pomo.dayTaskSummary(tasks, _day)
+  }
 
   readonly property bool dndWanted: config.dnd && isFocus && running
   readonly property bool overlayVisible: hydrated && config.overlay && !overlayDismissed && (isBreak || phase === "ready")
@@ -119,7 +133,73 @@ Item {
   function recordDaySeconds(dateKey, focusSec, breakSec, sessionsDelta) {
     if (focusSec <= 0 && breakSec <= 0 && sessionsDelta <= 0) return
     history = Pomo.addHistorySeconds(history, dateKey, focusSec, breakSec, sessionsDelta)
+    ensureStreakReconciled()
     historyRevision += 1
+  }
+
+  function ensureStreakReconciled() {
+    var today = Pomo.todayKey()
+    var dayMoved = today !== currentDayKey
+    if (dayMoved) currentDayKey = today
+    var rec = Pomo.reconcileFreezes(history, Pomo.parseDateKey(today) || new Date())
+    if (rec.changed) {
+      history = rec.history
+      historyRevision += 1
+      return true
+    }
+    return false
+  }
+
+  function addTask(title, tag, dateKey) {
+    var key = dateKey || Pomo.todayKey()
+    var normTag = Pomo.normalizeTag(tag)
+    if (normTag && Array.isArray(savedTags)) {
+      savedTags = Pomo.addSavedTag(savedTags, tasks, normTag, new Date(), 30)
+    }
+    tasks = Pomo.addTask(tasks, key, title, normTag, now())
+    tasksRevision += 1
+    persist()
+  }
+
+  function addSavedTag(tag) {
+    savedTags = Pomo.addSavedTag(savedTags, tasks, tag, new Date(), 30)
+    tasksRevision += 1
+    persist()
+  }
+
+  function removeSavedTag(tag) {
+    savedTags = Pomo.removeSavedTag(savedTags, tasks, tag, new Date(), 30)
+    tasksRevision += 1
+    persist()
+  }
+
+  function toggleTask(dateKey, taskId) {
+    var key = dateKey || Pomo.todayKey()
+    tasks = Pomo.toggleTask(tasks, key, taskId, now())
+    tasksRevision += 1
+    persist()
+  }
+
+  function updateTaskTag(dateKey, taskId, tag) {
+    var key = dateKey || Pomo.todayKey()
+    tasks = Pomo.updateTaskTag(tasks, key, taskId, tag)
+    tasksRevision += 1
+    persist()
+  }
+
+  function deleteTask(dateKey, taskId) {
+    var key = dateKey || Pomo.todayKey()
+    tasks = Pomo.deleteTask(tasks, key, taskId)
+    tasksRevision += 1
+    persist()
+  }
+
+  function carryOverTasks(fromDateKey) {
+    var today = Pomo.todayKey()
+    var src = fromDateKey || Pomo.todayKey(Pomo.shiftDate(new Date(), -1))
+    tasks = Pomo.carryOverUnfinished(tasks, src, today, now())
+    tasksRevision += 1
+    persist()
   }
 
   function commitActiveElapsed(completedBlock) {
@@ -480,6 +560,12 @@ Item {
       todayFocusSeconds: todayFocusSeconds,
       todayBreakSeconds: todayBreakSeconds,
       todayCount: todayCount,
+      currentStreak: streakStats.currentStreak,
+      bestStreak: streakStats.bestStreak,
+      streakTier: streakStats.tier.key,
+      streakFreezes: streakStats.freezes,
+      todayTasksDone: todayTaskSummary.done,
+      todayTasksTotal: todayTaskSummary.total,
       dnd: dndApplied,
       breakScreen: overlayVisible,
       config: config
@@ -499,7 +585,7 @@ Item {
 
   function persist() {
     if (!hydrated || !persistenceEnabled) return
-    enqueueWrite(JSON.stringify({
+    var out = {
       version: 1,
       mode: mode,
       phase: phase,
@@ -514,8 +600,11 @@ Item {
       dndBefore: dndBefore,
       dndApplied: dndApplied,
       tipIndex: tipIndex,
-      history: history
-    }) + "\n")
+      history: history,
+      tasks: tasks
+    }
+    if (Array.isArray(savedTags)) out.tags = savedTags
+    enqueueWrite(JSON.stringify(out) + "\n")
   }
 
   function hydrate(raw, pathVerified) {
@@ -531,7 +620,11 @@ Item {
     dndBefore = !!s.dndBefore
     dndApplied = !!s.dndApplied
     history = Pomo.cloneHistory(s.history)
+    tasks = Pomo.cloneTasks(s.tasks)
+    savedTags = Array.isArray(s.tags) ? Pomo.cloneTagList(s.tags) : null
+    ensureStreakReconciled()
     historyRevision += 1
+    tasksRevision += 1
 
     var p = String(s.phase || "idle")
     if (p === "focus" || p === "short" || p === "long") {
@@ -645,6 +738,15 @@ Item {
     onTriggered: root.tipIndex += 1
   }
 
+  Timer {
+    interval: 60000
+    repeat: true
+    running: root.hydrated
+    onTriggered: {
+      if (root.ensureStreakReconciled()) root.persist()
+    }
+  }
+
   IpcHandler {
     target: "sphyr-pomo"
 
@@ -664,6 +766,8 @@ Item {
     function hideBreak(): string { root.dismissOverlay(); return root.statusJson() }
     function showBreak(): string { root.showOverlay(); return root.statusJson() }
     function stopChime(): string { root.stopChime(); return root.statusJson() }
+    function addTask(title: string, tag: string): string { root.addTask(title, tag, ""); return root.statusJson() }
+    function tasksList(dateKey: string): string { return JSON.stringify(Pomo.dayTaskSummary(root.tasks, dateKey || Pomo.todayKey())) }
   }
 
   // ------------------------------------------------------------------ break screen

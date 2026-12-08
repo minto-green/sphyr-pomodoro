@@ -45,6 +45,12 @@ BarWidget {
   readonly property int todayCount: ready ? pomo.todayCount : 0
   readonly property var history: ready ? pomo.history : ({})
   readonly property int historyRevision: ready ? pomo.historyRevision : 0
+  readonly property var tasksMap: ready ? pomo.tasks : ({})
+  readonly property int tasksRevision: ready ? pomo.tasksRevision : 0
+  readonly property var savedTags: ready ? pomo.savedTags : null
+  readonly property string currentDayKey: ready ? pomo.currentDayKey : Pomo.todayKey()
+  readonly property var streakStats: ready ? pomo.streakStats : Pomo.computeStreakStats({}, new Date())
+  readonly property var todayTaskSummary: ready ? pomo.todayTaskSummary : ({ total: 0, done: 0, pending: 0, items: [] })
 
   readonly property color accent: Commons.Color.accent
   readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
@@ -55,15 +61,14 @@ BarWidget {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   property bool popupOpen: false
-  property bool statsExpanded: false
+  property string activeTab: "timer" // timer | tasks | stats
   property int viewYear: new Date().getFullYear()
   property int viewMonth: new Date().getMonth()
   property string selectedDayKey: Pomo.todayKey()
-  property var hoveredCell: null
 
   readonly property var heatmapWeeks: {
     var _rev = historyRevision
-    return Pomo.buildHeatmapWeeks(history, new Date(), 16)
+    return Pomo.buildHeatmapWeeks(history, Pomo.parseDateKey(currentDayKey) || new Date(), 16)
   }
 
   readonly property var monthSummary: {
@@ -132,23 +137,6 @@ BarWidget {
     viewMonth = d.getMonth()
   }
 
-  function formatShortDate(dateKey) {
-    var dt = Pomo.parseDateKey(dateKey)
-    if (!dt) return dateKey
-    return dt.toLocaleDateString(labelLocale, "MMM d")
-  }
-
-  function heatmapColor(level, isFuture) {
-    if (isFuture) return Util.alpha(root.fg, 0.04)
-    switch (level) {
-    case 1: return Util.alpha(root.accent, 0.28)
-    case 2: return Util.alpha(root.accent, 0.52)
-    case 3: return Util.alpha(root.accent, 0.78)
-    case 4: return root.accent
-    default: return Util.alpha(root.fg, 0.10)
-    }
-  }
-
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -159,7 +147,8 @@ BarWidget {
     function toggle(): void { root.togglePanel() }
     function show(): void { root.open() }
     function hide(): void { root.close() }
-    function openStats(): void { root.open(); root.statsExpanded = true }
+    function openStats(): void { root.activeTab = "stats"; root.open() }
+    function openTasks(): void { root.activeTab = "tasks"; root.open() }
   }
 
   WidgetButton {
@@ -200,19 +189,89 @@ BarWidget {
     Behavior on width { NumberAnimation { duration: Style.duration(260); easing.type: Easing.OutCubic } }
   }
 
-  PopupCard {
+  KeyboardPanel {
     id: popup
     anchorItem: root
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(376))
+    focusTarget: column
+    contentWidth: popup.fittedContentWidth(Style.space(396))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
     Column {
       id: column
       width: parent.width
       spacing: Style.space(9)
+      Keys.onEscapePressed: root.close()
+
+      // ---- 0. Top Tab Switcher (Timer | Tasks | Stats)
+      Row {
+        id: tabsRow
+        width: parent.width
+        spacing: Style.space(5)
+        readonly property real tabWidth: (width - spacing * 2) / 3
+
+        Button {
+          width: tabsRow.tabWidth
+          iconText: "󰔛"
+          text: strings.t("tabs.timer")
+          foreground: root.fg
+          accent: root.accent
+          bordered: true
+          selected: root.activeTab === "timer"
+          opacity: selected ? 1.0 : 0.7
+          fontSize: Style.font.bodySmall
+          iconSize: Style.font.bodySmall
+          horizontalPadding: Style.space(4)
+          verticalPadding: Style.space(4)
+          onClicked: root.activeTab = "timer"
+        }
+        Button {
+          width: tabsRow.tabWidth
+          iconText: "󰄲"
+          text: root.todayTaskSummary.total > 0
+            ? (strings.t("tabs.tasks") + " (" + root.todayTaskSummary.done + "/" + root.todayTaskSummary.total + ")")
+            : strings.t("tabs.tasks")
+          foreground: root.fg
+          accent: root.accent
+          bordered: true
+          selected: root.activeTab === "tasks"
+          opacity: selected ? 1.0 : 0.7
+          fontSize: Style.font.bodySmall
+          iconSize: Style.font.bodySmall
+          horizontalPadding: Style.space(4)
+          verticalPadding: Style.space(4)
+          onClicked: root.activeTab = "tasks"
+        }
+        Button {
+          width: tabsRow.tabWidth
+          iconText: "󰈸"
+          text: root.streakStats.currentStreak > 0
+            ? (strings.t("tabs.stats") + " · " + root.streakStats.currentStreak + "d")
+            : strings.t("tabs.stats")
+          foreground: root.streakStats.currentStreak > 0 && root.streakStats.tier.color
+            ? root.streakStats.tier.color : root.fg
+          accent: root.streakStats.currentStreak > 0 && root.streakStats.tier.color
+            ? root.streakStats.tier.color : root.accent
+          bordered: true
+          selected: root.activeTab === "stats"
+          opacity: selected ? 1.0 : 0.7
+          fontSize: Style.font.bodySmall
+          iconSize: Style.font.bodySmall
+          horizontalPadding: Style.space(4)
+          verticalPadding: Style.space(4)
+          onClicked: root.activeTab = "stats"
+        }
+      }
+
+      PanelSeparator { width: parent.width; foreground: root.fg }
+
+      // ---- TIMER TAB --------------------------------------------------------
+      Column {
+        visible: root.activeTab === "timer"
+        width: parent.width
+        spacing: Style.space(9)
 
       // ---- 1. Header + Timed/Freedom mode switcher
       Item {
@@ -763,16 +822,16 @@ BarWidget {
 
       PanelSeparator { width: parent.width; foreground: root.fg }
 
-      // ---- 6. Stats footer (click to expand/collapse contribution graph + monthly stats)
+      // ---- 6. Compact summary footer (today's time, streak/freezes, quick jumps)
       Item {
         width: parent.width
-        height: Math.max(todayText.implicitHeight, statsBtn.implicitHeight)
+        height: Math.max(todayText.implicitHeight, quickJumpRow.implicitHeight)
 
         Text {
           id: todayText
           textFormat: Text.PlainText
           anchors.left: parent.left
-          anchors.right: statsBtn.left
+          anchors.right: quickJumpRow.left
           anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
           text: strings.t("stats.today")
@@ -784,360 +843,87 @@ BarWidget {
           elide: Text.ElideRight
         }
 
-        Button {
-          id: statsBtn
+        Row {
+          id: quickJumpRow
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          text: strings.t("stats.button") + (root.statsExpanded ? " 󰅃" : " 󰅀")
-          foreground: root.fg
-          accent: root.accent
-          bordered: true
-          selected: root.statsExpanded
-          fontSize: Style.font.caption
-          horizontalPadding: Style.space(8)
-          verticalPadding: Style.space(3)
-          onClicked: root.statsExpanded = !root.statsExpanded
+          spacing: Style.space(5)
+
+          Button {
+            visible: root.streakStats.freezes > 0
+            iconText: "󰜗"
+            text: String(root.streakStats.freezes)
+            foreground: "#38BDF8"
+            accent: "#38BDF8"
+            bordered: true
+            fontSize: Style.font.caption
+            iconSize: Style.font.caption
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.space(2)
+            onClicked: root.activeTab = "stats"
+          }
+
+          Button {
+            text: strings.t("tabs.tasks") + " 󰅂"
+            foreground: root.fg
+            accent: root.accent
+            bordered: true
+            fontSize: Style.font.caption
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.space(2)
+            onClicked: root.activeTab = "tasks"
+          }
         }
       }
+      } // end Timer tab
 
-      // ---- 7. Expandable stats drawer (16-week contribution graph + month selector + daily rows)
-      Column {
-        id: statsDrawer
-        visible: root.statsExpanded
+      // ---- TASKS TAB --------------------------------------------------------
+      TasksView {
+        id: tasksTab
+        visible: root.activeTab === "tasks"
         width: parent.width
-        spacing: Style.space(8)
+        ready: root.ready
+        pomo: root.pomo
+        fg: root.fg
+        accent: root.accent
+        fontFamily: root.fontFamily
+        labelLocale: root.labelLocale
+        strings: strings
+        tasksMap: root.tasksMap
+        tasksRevision: root.tasksRevision
+        savedTags: root.savedTags
+        currentDayKey: root.currentDayKey
+      }
 
-        // Heatmap header + legend
-        Item {
-          width: parent.width
-          height: heatmapTitleText.implicitHeight
-
-          Text {
-            id: heatmapTitleText
-            textFormat: Text.PlainText
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("stats.heatmapTitle")
-            color: Util.alpha(root.fg, 0.7)
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-
-          Row {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(4)
-
-            Text {
-              textFormat: Text.PlainText
-              anchors.verticalCenter: parent.verticalCenter
-              text: strings.t("stats.less")
-              color: Util.alpha(root.fg, 0.45)
-              font.family: root.fontFamily
-              font.pixelSize: Math.max(9, Style.font.caption - 2)
-            }
-            Repeater {
-              model: [0, 1, 2, 3, 4]
-              Rectangle {
-                required property int modelData
-                anchors.verticalCenter: parent.verticalCenter
-                width: Style.space(8)
-                height: width
-                radius: Style.space(2)
-                color: root.heatmapColor(modelData, false)
-              }
-            }
-            Text {
-              textFormat: Text.PlainText
-              anchors.verticalCenter: parent.verticalCenter
-              text: strings.t("stats.more")
-              color: Util.alpha(root.fg, 0.45)
-              font.family: root.fontFamily
-              font.pixelSize: Math.max(9, Style.font.caption - 2)
-            }
-          }
+      // ---- STATS TAB --------------------------------------------------------
+      StatsView {
+        id: statsTab
+        visible: root.activeTab === "stats"
+        width: parent.width
+        fg: root.fg
+        accent: root.accent
+        fontFamily: root.fontFamily
+        labelLocale: root.labelLocale
+        strings: strings
+        streakStats: root.streakStats
+        heatmapWeeks: root.heatmapWeeks
+        monthSummary: root.monthSummary
+        monthLabel: root.monthLabel
+        selectedDayKey: root.selectedDayKey
+        tasksMap: root.tasksMap
+        tasksRevision: root.tasksRevision
+        onStepMonth: function(delta) { root.stepMonth(delta) }
+        onSelectDay: function(year, month, dateKey) {
+          root.viewYear = year
+          root.viewMonth = month
+          root.selectedDayKey = dateKey
         }
-
-        // 16-week x 7-day heatmap grid
-        Row {
-          anchors.horizontalCenter: parent.horizontalCenter
-          spacing: Style.space(6)
-
-          Column {
-            spacing: Style.space(3)
-            Repeater {
-              model: ["M", "", "W", "", "F", "", "S"]
-              Text {
-                required property string modelData
-                textFormat: Text.PlainText
-                text: modelData
-                height: Style.space(13)
-                width: Style.space(10)
-                verticalAlignment: Text.AlignVCenter
-                color: Util.alpha(root.fg, 0.4)
-                font.family: root.fontFamily
-                font.pixelSize: Math.max(9, Style.font.caption - 2)
-              }
-            }
-          }
-
-          Row {
-            spacing: Style.space(3)
-            Repeater {
-              model: root.heatmapWeeks
-              Column {
-                required property var modelData
-                spacing: Style.space(3)
-                Repeater {
-                  model: modelData
-                  Rectangle {
-                    required property var modelData
-                    readonly property var cell: modelData
-                    width: Style.space(13)
-                    height: width
-                    radius: Style.space(3)
-                    color: root.heatmapColor(cell.level, cell.isFuture)
-                    border.width: cell.dateKey === root.selectedDayKey ? 1 : (cell.isToday ? 1 : 0)
-                    border.color: cell.dateKey === root.selectedDayKey ? root.fg : root.accent
-
-                    MouseArea {
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: cell.isFuture ? Qt.ArrowCursor : Qt.PointingHandCursor
-                      onEntered: if (!cell.isFuture) root.hoveredCell = cell
-                      onExited: if (root.hoveredCell && root.hoveredCell.dateKey === cell.dateKey) root.hoveredCell = null
-                      onClicked: {
-                        if (cell.isFuture) return
-                        root.viewYear = cell.year
-                        root.viewMonth = cell.month
-                        root.selectedDayKey = cell.dateKey
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
+        onToggleDayExpand: function(dateKey) {
+          root.selectedDayKey = (root.selectedDayKey === dateKey ? "" : dateKey)
         }
-
-        // Inline cell readout (avoids clipped popup tooltips)
-        Text {
-          textFormat: Text.PlainText
-          width: parent.width
-          text: root.hoveredCell
-            ? strings.t("stats.cellTooltip")
-                .arg(root.formatShortDate(root.hoveredCell.dateKey))
-                .arg(Pomo.formatDuration(root.hoveredCell.focusSec))
-                .arg(Pomo.formatDuration(root.hoveredCell.breakSec))
-                .arg(strings.tn("stats.sessions", root.hoveredCell.sessions).arg(Commons.I18n.formatNumber(root.hoveredCell.sessions)))
-            : strings.t("stats.heatmapHint")
-          color: root.hoveredCell ? root.fg : Util.alpha(root.fg, 0.45)
-          font.family: root.fontFamily
-          font.pixelSize: Math.max(10, Style.font.caption - 1)
-          elide: Text.ElideRight
-        }
-
-        PanelSeparator { width: parent.width; foreground: root.fg }
-
-        // Month selector & monthly aggregate
-        Item {
-          width: parent.width
-          height: monthPrevBtn.implicitHeight
-
-          Button {
-            id: monthPrevBtn
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            iconText: "󰅁"
-            foreground: root.fg
-            accent: root.accent
-            bordered: true
-            iconSize: Style.font.caption
-            horizontalPadding: Style.space(6)
-            verticalPadding: Style.space(3)
-            onClicked: root.stepMonth(-1)
-          }
-
-          Text {
-            id: monthTitleText
-            textFormat: Text.PlainText
-            anchors.left: monthPrevBtn.right
-            anchors.leftMargin: Style.space(6)
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.monthLabel
-            color: root.fg
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            font.bold: true
-          }
-
-          Button {
-            id: monthNextBtn
-            anchors.left: monthTitleText.right
-            anchors.leftMargin: Style.space(6)
-            anchors.verticalCenter: parent.verticalCenter
-            iconText: "󰅂"
-            foreground: root.fg
-            accent: root.accent
-            bordered: true
-            iconSize: Style.font.caption
-            horizontalPadding: Style.space(6)
-            verticalPadding: Style.space(3)
-            onClicked: root.stepMonth(1)
-          }
-
-          Text {
-            textFormat: Text.PlainText
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("stats.monthTotals")
-              .arg(Pomo.formatDuration(root.monthSummary.focusSec))
-              .arg(Pomo.formatDuration(root.monthSummary.breakSec))
-            color: root.accent
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-        }
-
-        // Empty month fallback
-        Text {
-          textFormat: Text.PlainText
-          visible: root.monthSummary.days.length === 0
-          width: parent.width
-          horizontalAlignment: Text.AlignHCenter
-          topPadding: Style.space(6)
-          bottomPadding: Style.space(6)
-          text: strings.t("stats.noData")
-          color: Util.alpha(root.fg, 0.45)
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-
-        // Expandable day-by-day list for the selected month
-        Flickable {
-          visible: root.monthSummary.days.length > 0
-          width: parent.width
-          height: Math.min(Style.space(156), dayRowsColumn.implicitHeight)
-          contentWidth: width
-          contentHeight: dayRowsColumn.implicitHeight
-          clip: true
-          boundsBehavior: Flickable.StopAtBounds
-          ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-          Column {
-            id: dayRowsColumn
-            width: parent.width
-            spacing: Style.space(4)
-
-            Repeater {
-              model: root.monthSummary.days
-              BorderSurface {
-                required property var modelData
-                readonly property var dayItem: modelData
-                readonly property bool isSelected: dayItem.dateKey === root.selectedDayKey
-
-                width: dayRowsColumn.width
-                height: dayRowInner.implicitHeight + Style.space(12)
-                radius: Style.cornerRadius
-                color: isSelected ? Util.alpha(root.accent, 0.14) : Util.alpha(root.fg, 0.04)
-                borderSpec: Border.controlSpec(isSelected ? "selected" : "normal", root.fg, root.accent)
-
-                Column {
-                  id: dayRowInner
-                  anchors.left: parent.left
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  anchors.leftMargin: Style.space(8)
-                  anchors.rightMargin: Style.space(8)
-                  spacing: Style.space(4)
-
-                  Item {
-                    width: parent.width
-                    height: dayDateText.implicitHeight
-
-                    Text {
-                      id: dayDateText
-                      textFormat: Text.PlainText
-                      anchors.left: parent.left
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: root.formatShortDate(dayItem.dateKey)
-                      color: root.fg
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                      font.bold: isSelected
-                      width: Style.space(52)
-                    }
-
-                    Rectangle {
-                      anchors.left: dayDateText.right
-                      anchors.leftMargin: Style.space(6)
-                      anchors.right: daySummaryText.left
-                      anchors.rightMargin: Style.space(8)
-                      anchors.verticalCenter: parent.verticalCenter
-                      height: Style.space(6)
-                      radius: height / 2
-                      color: Util.alpha(root.fg, 0.08)
-
-                      Rectangle {
-                        height: parent.height
-                        radius: parent.radius
-                        width: parent.width * Math.min(1, dayItem.focusSec / root.monthSummary.maxFocusSec)
-                        color: root.accent
-                        opacity: isSelected ? 1.0 : 0.7
-                      }
-                    }
-
-                    Text {
-                      id: daySummaryText
-                      textFormat: Text.PlainText
-                      anchors.right: dayChev.left
-                      anchors.rightMargin: Style.space(6)
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: strings.t("stats.daySummary")
-                        .arg(Pomo.formatDuration(dayItem.focusSec))
-                        .arg(Pomo.formatDuration(dayItem.breakSec))
-                      color: isSelected ? root.fg : Util.alpha(root.fg, 0.72)
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                    }
-
-                    Text {
-                      id: dayChev
-                      textFormat: Text.PlainText
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: isSelected ? "▾" : "▸"
-                      color: isSelected ? root.accent : Util.alpha(root.fg, 0.45)
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.caption
-                    }
-                  }
-
-                  Text {
-                    visible: isSelected
-                    textFormat: Text.PlainText
-                    width: parent.width
-                    text: strings.t("stats.dayDetail")
-                      .arg(strings.tn("stats.sessions", dayItem.sessions).arg(Commons.I18n.formatNumber(dayItem.sessions)))
-                      .arg(Pomo.formatDuration(dayItem.focusSec))
-                      .arg(Pomo.formatDuration(dayItem.breakSec))
-                    color: Util.alpha(root.fg, 0.78)
-                    font.family: root.fontFamily
-                    font.pixelSize: Math.max(10, Style.font.caption - 1)
-                    elide: Text.ElideRight
-                  }
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.selectedDayKey = isSelected ? "" : dayItem.dateKey
-                }
-              }
-            }
-          }
+        onOpenTasksForDate: function(dateKey) {
+          tasksTab.selectedDateKey = dateKey
+          root.activeTab = "tasks"
         }
       }
     }
