@@ -29,9 +29,9 @@ A Timed & Freedom study timer plugin for the [Omarchy](https://omarchy.org) shel
 
 ## Snapshots
 
-| Popup | Expanded Stats | Full-Screen Break Overlay |
-|---|---|---|
-| ![Popup](screenshots/popup.png) | ![Stats](screenshots/stats.png) | ![Break Screen](screenshots/break.png) |
+| Timed Focus Ring | Daily Taskpad | Streaks & Stats | Full-Screen Break |
+|---|---|---|---|
+| ![Timed](screenshots/popup.png) | ![Tasks](screenshots/tasks.png) | ![Stats](screenshots/stats.png) | ![Break Screen](screenshots/break.png) |
 
 ## Requirements
 
@@ -93,7 +93,7 @@ omarchy-shell sphyr-pomo shortBreak 10 | longBreak 20
 omarchy-shell sphyr-pomo freedom | freedomBreak
 omarchy-shell sphyr-pomo hideBreak | showBreak | stopChime
 omarchy-shell sphyr-pomo addTask "Finish chapter 3" Study | tasksList ""
-omarchy-shell sphyr.pomodoro open | openTasks | openStats | close
+omarchy-shell sphyr.pomodoro open | openTasks | openStats | openMode timed|free|tasks|stats | close
 ```
 
 ## Development & Tests
