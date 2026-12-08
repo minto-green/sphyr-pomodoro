@@ -515,6 +515,45 @@ function computeStreakStats(history, todayDate) {
 
 // ---- Daily Taskpad, Tags & 30-Day Pie Chart
 
+var STATE_MAX_BYTES = 256 * 1024
+var STATE_EDIT_BUDGET = 248 * 1024
+var TASKS_MAX_BYTES = 200 * 1024
+
+function utf8ByteLength(str) {
+  var s = String(str || "")
+  var bytes = 0
+  for (var i = 0; i < s.length; i++) {
+    var code = s.charCodeAt(i)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < s.length) {
+      var next = s.charCodeAt(i + 1)
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        bytes += 4
+        i += 1
+        continue
+      }
+      bytes += 3
+    } else bytes += 3
+  }
+  return bytes
+}
+
+function checkStateBudget(stateObj) {
+  var obj = stateObj && typeof stateObj === "object" ? stateObj : {}
+  var taskBytes = utf8ByteLength(JSON.stringify(obj.tasks || {}))
+  var totalBytes = utf8ByteLength(JSON.stringify(obj) + "\n")
+  var reason = ""
+  if (taskBytes > TASKS_MAX_BYTES) reason = "tasks"
+  else if (totalBytes > STATE_EDIT_BUDGET) reason = "total"
+  return {
+    ok: reason === "",
+    taskBytes: taskBytes,
+    totalBytes: totalBytes,
+    reason: reason
+  }
+}
+
 var DEFAULT_TAGS = ["Study", "Code", "Work", "Reading", "Writing", "Admin"]
 var TAG_COLORS = ["#60A5FA", "#34D399", "#F59E0B", "#F472B6", "#A78BFA", "#FB7185", "#2DD4BF", "#FBBF24"]
 

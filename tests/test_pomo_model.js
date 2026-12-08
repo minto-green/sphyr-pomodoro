@@ -180,4 +180,24 @@ const untaggedTasks = ctx.updateTaskTag(tasks, "2026-12-07", untaggedId, "");
 const updatedItem = ctx.dayTaskSummary(untaggedTasks, "2026-12-07").items.find((i) => i.id === untaggedId);
 assert.strictEqual(updatedItem.tag, "");
 
+// 8. UTF-8 byte counter & persisted state byte budget checks
+assert.strictEqual(ctx.utf8ByteLength("abc"), 3);
+assert.strictEqual(ctx.utf8ByteLength("󰈸"), 4);
+const okBudget = ctx.checkStateBudget({ version: 1, history: hist, tasks: tasks });
+assert.strictEqual(okBudget.ok, true);
+
+// Oversized task payload > TASKS_MAX_BYTES (200 KiB) must be rejected before committing edits
+let bigTasks = {};
+const longTitle = "X".repeat(120);
+for (let day = 1; day <= 30; day++) {
+  const key = "2026-11-" + (day < 10 ? "0" : "") + day;
+  bigTasks[key] = [];
+  for (let i = 0; i < 45; i++) {
+    bigTasks[key].push({ id: "t" + i, title: longTitle, tag: "Code", done: true, createdAt: 1, doneAt: 2 });
+  }
+}
+const overTasksBudget = ctx.checkStateBudget({ version: 1, history: hist, tasks: bigTasks });
+assert.strictEqual(overTasksBudget.ok, false);
+assert.strictEqual(overTasksBudget.reason, "tasks");
+
 console.log("PomoModel.js tests passed!");

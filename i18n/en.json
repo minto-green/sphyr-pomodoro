@@ -77,6 +77,9 @@
   "footer.runningElapsed": "Active: %1 · %2",
   "footer.tasksLink": "Tasks %1/%2",
   "footer.statsLink": "Stats 󰅂",
+  "error.storageBudget": "Storage budget reached (256 KiB) — delete old tasks to add more",
+  "error.readFailed": "Unable to verify state file — persistence disabled",
+  "error.writeFailed": "State write failed — persistence disabled",
   "stats.streakTitle": "Study Streak",
   "stats.streakDays": {
     "one": "%1 day",

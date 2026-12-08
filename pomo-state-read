@@ -16,6 +16,7 @@ import stat
 import sys
 
 MAX_BYTES = 256 * 1024
+MAX_TASKS_BYTES = 200 * 1024
 STATE_SUBPATH = (".local", "state", "sphyr-pomo")
 STATE_FILE = "state.json"
 
@@ -164,7 +165,9 @@ def write_verified(raw_bytes, home_dir=None, subpath=STATE_SUBPATH):
     if dfd is None:
         return reject("unable to verify state dir")
 
-    payload = (json.dumps(state, indent=2) + "\n").encode("utf-8")
+    payload = (json.dumps(state, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(payload) > MAX_BYTES:
+        return reject("serialized state exceeds %d bytes" % MAX_BYTES)
     tmp_name = ".state.json.tmp.%d.%s" % (os.getpid(), secrets.token_hex(4))
     fd = None
     try:
@@ -289,6 +292,9 @@ def sanitize_tasks(raw_tasks):
             })
         if items:
             clean[k] = items
+    while clean and len(json.dumps(clean, separators=(",", ":")).encode("utf-8")) > MAX_TASKS_BYTES:
+        oldest = min(clean.keys())
+        del clean[oldest]
     return clean
 
 

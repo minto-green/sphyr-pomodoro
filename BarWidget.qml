@@ -54,6 +54,7 @@ BarWidget {
   readonly property var todayTaskSummary: ready ? pomo.todayTaskSummary : ({ total: 0, done: 0, pending: 0, items: [] })
   readonly property bool chimeActive: ready ? pomo.chimeActive : false
   readonly property bool dndApplied: ready ? pomo.dndApplied : false
+  readonly property string saveError: ready ? pomo.saveError : ""
 
   readonly property color accent: Commons.Color.accent
   readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
@@ -437,6 +438,52 @@ BarWidget {
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
               }
+            }
+          }
+        }
+
+        // 1b. Storage/save error banner (surfaces byte budget or verification failures)
+        Rectangle {
+          visible: root.saveError !== ""
+          width: parent.width
+          implicitHeight: errBannerRow.implicitHeight + Style.space(10)
+          radius: Style.cornerRadius
+          color: Util.alpha(Commons.Color.urgent, 0.14)
+          border.width: 1
+          border.color: Util.alpha(Commons.Color.urgent, 0.6)
+
+          Item {
+            id: errBannerRow
+            anchors.fill: parent
+            anchors.margins: Style.space(5)
+            implicitHeight: Math.max(errBannerText.implicitHeight, errCloseBtn.implicitHeight)
+
+            Text {
+              id: errBannerText
+              textFormat: Text.PlainText
+              anchors.left: parent.left
+              anchors.right: errCloseBtn.left
+              anchors.rightMargin: Style.space(6)
+              anchors.verticalCenter: parent.verticalCenter
+              text: "󰀦  " + root.saveError
+              color: Commons.Color.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+
+            Button {
+              id: errCloseBtn
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰅖"
+              foreground: Commons.Color.urgent
+              accent: Commons.Color.urgent
+              bordered: false
+              iconSize: Style.font.caption
+              horizontalPadding: Style.space(4)
+              verticalPadding: Style.space(2)
+              onClicked: if (root.ready) root.pomo.clearSaveError()
             }
           }
         }

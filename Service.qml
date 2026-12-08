@@ -68,7 +68,10 @@ Item {
   property int tipIndex: 0
   property bool hydrated: false
   property bool persistenceEnabled: false
+  property string saveError: ""
   property string readBuffer: ""
+  property string readErrorBuffer: ""
+  property string writeErrorBuffer: ""
   property var history: ({})
   property int historyRevision: 0
   property var tasks: ({})
@@ -150,56 +153,99 @@ Item {
     return false
   }
 
+  function clearSaveError() {
+    saveError = ""
+  }
+
+  function reportSaveError(msg) {
+    var text = String(msg || "").replace(/\s+/g, " ").trim()
+    if (!text) return
+    saveError = text
+    console.warn("sphyr.pomodoro: " + text)
+  }
+
+  function buildStateObject(overrideTasks, overrideTags) {
+    var out = {
+      version: 1,
+      mode: mode,
+      phase: phase,
+      readyNext: readyNext,
+      running: running,
+      endsAt: endsAt,
+      remainingMs: remainingMs,
+      plannedMs: plannedMs,
+      startedAt: startedAt,
+      elapsedMs: elapsedMs,
+      cyclesDone: cyclesDone,
+      dndBefore: dndBefore,
+      dndApplied: dndApplied,
+      tipIndex: tipIndex,
+      history: history,
+      tasks: overrideTasks !== undefined ? overrideTasks : tasks
+    }
+    var tagsVal = overrideTags !== undefined ? overrideTags : savedTags
+    if (Array.isArray(tagsVal)) out.tags = tagsVal
+    return out
+  }
+
+  function commitTaskMutation(nextTasks, nextTags, allowShrinkBypass) {
+    var check = Pomo.checkStateBudget(buildStateObject(nextTasks, nextTags))
+    if (!check.ok && !allowShrinkBypass) {
+      reportSaveError(strings.t("error.storageBudget"))
+      return false
+    }
+    tasks = nextTasks
+    if (nextTags !== undefined) savedTags = nextTags
+    if (check.ok && persistenceEnabled) saveError = ""
+    tasksRevision += 1
+    persist()
+    return true
+  }
+
   function addTask(title, tag, dateKey) {
     var key = dateKey || Pomo.todayKey()
     var normTag = Pomo.normalizeTag(tag)
+    var nextTags = savedTags
     if (normTag && Array.isArray(savedTags)) {
-      savedTags = Pomo.addSavedTag(savedTags, tasks, normTag, new Date(), 30)
+      nextTags = Pomo.addSavedTag(savedTags, tasks, normTag, new Date(), 30)
     }
-    tasks = Pomo.addTask(tasks, key, title, normTag, now())
-    tasksRevision += 1
-    persist()
+    var nextTasks = Pomo.addTask(tasks, key, title, normTag, now())
+    return commitTaskMutation(nextTasks, nextTags, false)
   }
 
   function addSavedTag(tag) {
-    savedTags = Pomo.addSavedTag(savedTags, tasks, tag, new Date(), 30)
-    tasksRevision += 1
-    persist()
+    var nextTags = Pomo.addSavedTag(savedTags, tasks, tag, new Date(), 30)
+    return commitTaskMutation(tasks, nextTags, false)
   }
 
   function removeSavedTag(tag) {
-    savedTags = Pomo.removeSavedTag(savedTags, tasks, tag, new Date(), 30)
-    tasksRevision += 1
-    persist()
+    var nextTags = Pomo.removeSavedTag(savedTags, tasks, tag, new Date(), 30)
+    return commitTaskMutation(tasks, nextTags, true)
   }
 
   function toggleTask(dateKey, taskId) {
     var key = dateKey || Pomo.todayKey()
-    tasks = Pomo.toggleTask(tasks, key, taskId, now())
-    tasksRevision += 1
-    persist()
+    var nextTasks = Pomo.toggleTask(tasks, key, taskId, now())
+    return commitTaskMutation(nextTasks, savedTags, false)
   }
 
   function updateTaskTag(dateKey, taskId, tag) {
     var key = dateKey || Pomo.todayKey()
-    tasks = Pomo.updateTaskTag(tasks, key, taskId, tag)
-    tasksRevision += 1
-    persist()
+    var nextTasks = Pomo.updateTaskTag(tasks, key, taskId, tag)
+    return commitTaskMutation(nextTasks, savedTags, false)
   }
 
   function deleteTask(dateKey, taskId) {
     var key = dateKey || Pomo.todayKey()
-    tasks = Pomo.deleteTask(tasks, key, taskId)
-    tasksRevision += 1
-    persist()
+    var nextTasks = Pomo.deleteTask(tasks, key, taskId)
+    return commitTaskMutation(nextTasks, savedTags, true)
   }
 
   function carryOverTasks(fromDateKey) {
     var today = Pomo.todayKey()
     var src = fromDateKey || Pomo.todayKey(Pomo.shiftDate(new Date(), -1))
-    tasks = Pomo.carryOverUnfinished(tasks, src, today, now())
-    tasksRevision += 1
-    persist()
+    var nextTasks = Pomo.carryOverUnfinished(tasks, src, today, now())
+    return commitTaskMutation(nextTasks, savedTags, false)
   }
 
   function commitActiveElapsed(completedBlock) {
@@ -566,6 +612,8 @@ Item {
       streakFreezes: streakStats.freezes,
       todayTasksDone: todayTaskSummary.done,
       todayTasksTotal: todayTaskSummary.total,
+      persistenceEnabled: persistenceEnabled,
+      saveError: saveError,
       dnd: dndApplied,
       breakScreen: overlayVisible,
       config: config
@@ -585,26 +633,12 @@ Item {
 
   function persist() {
     if (!hydrated || !persistenceEnabled) return
-    var out = {
-      version: 1,
-      mode: mode,
-      phase: phase,
-      readyNext: readyNext,
-      running: running,
-      endsAt: endsAt,
-      remainingMs: remainingMs,
-      plannedMs: plannedMs,
-      startedAt: startedAt,
-      elapsedMs: elapsedMs,
-      cyclesDone: cyclesDone,
-      dndBefore: dndBefore,
-      dndApplied: dndApplied,
-      tipIndex: tipIndex,
-      history: history,
-      tasks: tasks
+    var payload = JSON.stringify(buildStateObject(tasks, savedTags)) + "\n"
+    if (Pomo.utf8ByteLength(payload) > Pomo.STATE_MAX_BYTES) {
+      reportSaveError(strings.t("error.storageBudget"))
+      return
     }
-    if (Array.isArray(savedTags)) out.tags = savedTags
-    enqueueWrite(JSON.stringify(out) + "\n")
+    enqueueWrite(payload)
   }
 
   function hydrate(raw, pathVerified) {
@@ -677,9 +711,17 @@ Item {
       waitForEnd: true
       onStreamFinished: root.readBuffer = text
     }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.readErrorBuffer = text
+    }
     onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.reportSaveError(root.readErrorBuffer || strings.t("error.readFailed"))
+      }
       root.hydrate(exitCode === 0 ? root.readBuffer : "", exitCode === 0)
       root.readBuffer = ""
+      root.readErrorBuffer = ""
     }
   }
 
@@ -688,7 +730,12 @@ Item {
     property string payload: ""
     property string pendingPayload: ""
     command: ["python3", root.stateReaderPath, "--write"]
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.writeErrorBuffer = text
+    }
     onStarted: {
+      root.writeErrorBuffer = ""
       if (stdinEnabled) {
         write(payload)
         payload = ""
@@ -699,8 +746,12 @@ Item {
       if (exitCode !== 0) {
         root.persistenceEnabled = false
         pendingPayload = ""
+        root.reportSaveError(root.writeErrorBuffer || strings.t("error.writeFailed"))
+        root.writeErrorBuffer = ""
         return
       }
+      root.writeErrorBuffer = ""
+      if (root.saveError !== "") root.saveError = ""
       if (pendingPayload !== "") {
         var next = pendingPayload
         pendingPayload = ""
@@ -712,14 +763,22 @@ Item {
   Timer {
     id: hydrateFallback
     interval: 5000
-    onTriggered: root.hydrate("", false)
+    onTriggered: {
+      if (!root.hydrated) {
+        root.reportSaveError(strings.t("error.readFailed"))
+        root.hydrate("", false)
+      }
+    }
   }
 
   Component.onCompleted: {
     hydrateFallback.start()
     Qt.callLater(function() {
       if (root.stateReaderPath) stateReader.running = true
-      else root.hydrate("", false)
+      else {
+        root.reportSaveError(strings.t("error.readFailed"))
+        root.hydrate("", false)
+      }
     })
   }
 

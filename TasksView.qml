@@ -111,20 +111,22 @@ Column {
   function submitTask() {
     var txt = taskInput.text.trim()
     if (!txt || !root.ready) return
-    var tag = customTagOpen && customTagInput.text.trim() ? customTagInput.text.trim() : root.selectedTag
-    if (customTagOpen && customTagInput.text.trim()) {
-      root.selectedTag = Pomo.normalizeTag(customTagInput.text.trim())
-      customTagInput.text = ""
-      customTagOpen = false
+    var customTag = customTagOpen ? customTagInput.text.trim() : ""
+    var tag = customTag ? customTag : root.selectedTag
+    if (root.pomo.addTask(txt, tag, root.selectedDateKey)) {
+      if (customTag) {
+        root.selectedTag = Pomo.normalizeTag(customTag)
+        customTagInput.text = ""
+        customTagOpen = false
+      }
+      taskInput.text = ""
     }
-    root.pomo.addTask(txt, tag, root.selectedDateKey)
-    taskInput.text = ""
   }
 
   function commitCustomTag() {
     var clean = Pomo.normalizeTag(customTagInput.text)
     if (!clean) return
-    if (root.ready) root.pomo.addSavedTag(clean)
+    if (root.ready && !root.pomo.addSavedTag(clean)) return
     root.selectedTag = clean
     customTagInput.text = ""
     root.customTagOpen = false

@@ -111,6 +111,30 @@ try:
     with open(sentinel) as f:
         assert f.read() == "UNTOUCHED"
     assert not os.path.islink(os.path.join(sdir, "state.json"))
+
+    # 5. Oversized write payload (> MAX_BYTES) is rejected cleanly without touching state
+    oversized = json.dumps({
+        "version": 1,
+        "phase": "idle",
+        "tasks": {
+            "2026-12-08": [
+                {"id": f"t{i}", "title": "A" * 140, "tag": "Study", "done": False}
+                for i in range(100)
+            ]
+        },
+    }).encode("utf-8")
+    # Build > MAX_BYTES multi-day tasks payload
+    big_days = {
+        f"2026-{(m):02d}-{(d):02d}": [
+            {"id": f"t{i}", "title": "A" * 140, "tag": "Study", "done": False}
+            for i in range(25)
+        ]
+        for m in range(1, 3) for d in range(1, 28)
+    }
+    oversized_bytes = json.dumps({"version": 1, "tasks": big_days}).encode("utf-8")
+    assert len(oversized_bytes) > mod.MAX_BYTES
+    w_big = subprocess.run(["python3", reader_path, "--write"], input=oversized_bytes, env=env_ok, capture_output=True)
+    assert w_big.returncode == 2
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
