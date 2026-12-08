@@ -182,9 +182,18 @@ assert.strictEqual(updatedItem.tag, "");
 
 // 8. UTF-8 byte counter & persisted state byte budget checks
 assert.strictEqual(ctx.utf8ByteLength("abc"), 3);
+assert.strictEqual(ctx.utf8ByteLength("勉強"), 6);
 assert.strictEqual(ctx.utf8ByteLength("󰈸"), 4);
+assert.strictEqual(ctx.utf8ByteLength("🎯"), 4);
 const okBudget = ctx.checkStateBudget({ version: 1, history: hist, tasks: tasks });
 assert.strictEqual(okBudget.ok, true);
+
+// Multilingual non-ASCII tasks must be measured strictly as unescaped UTF-8 bytes
+const cjkSample = { "2026-12-08": [{ id: "t1", title: "勉強する 🎯", tag: "学習", done: true, createdAt: 1, doneAt: 2 }] };
+assert.strictEqual(
+  ctx.checkStateBudget({ version: 1, tasks: cjkSample }).taskBytes,
+  Buffer.byteLength(JSON.stringify(cjkSample), "utf8")
+);
 
 // Oversized task payload > TASKS_MAX_BYTES (200 KiB) must be rejected before committing edits
 let bigTasks = {};

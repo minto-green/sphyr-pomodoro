@@ -112,18 +112,40 @@ try:
         assert f.read() == "UNTOUCHED"
     assert not os.path.islink(os.path.join(sdir, "state.json"))
 
-    # 5. Oversized write payload (> MAX_BYTES) is rejected cleanly without touching state
-    oversized = json.dumps({
-        "version": 1,
-        "phase": "idle",
-        "tasks": {
-            "2026-12-08": [
-                {"id": f"t{i}", "title": "A" * 140, "tag": "Study", "done": False}
-                for i in range(100)
-            ]
-        },
-    }).encode("utf-8")
-    # Build > MAX_BYTES multi-day tasks payload
+    # 5. Multilingual UTF-8 roundtrip preserves unescaped bytes without silent pruning
+    cjk_tasks = {
+        "2026-12-08": [
+            {"id": "cjk1", "title": "勉強する 🎯 Café", "tag": "学習", "done": True, "createdAt": 1, "doneAt": 2}
+        ]
+    }
+    cjk_payload = json.dumps({"version": 1, "phase": "idle", "tasks": cjk_tasks}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    w_cjk = subprocess.run(["python3", reader_path, "--write"], input=cjk_payload, env=env_ok, capture_output=True)
+    assert w_cjk.returncode == 0, w_cjk.stderr.decode()
+    with open(os.path.join(home_ok, ".local", "state", "sphyr-pomo", "state.json"), "rb") as f:
+        disk_raw = f.read()
+    assert len(disk_raw) == len(cjk_payload) + 1  # unescaped UTF-8 + trailing newline
+    r_cjk = subprocess.run(["python3", reader_path], env=env_ok, capture_output=True)
+    assert r_cjk.returncode == 0
+    assert json.loads(r_cjk.stdout.decode("utf-8"))["tasks"]["2026-12-08"][0]["title"] == "勉強する 🎯 Café"
+
+    # 6. Tasks over MAX_TASKS_BYTES (200 KiB) must be rejected without pruning saved state.json
+    over_tasks = {
+        f"2026-01-{d:02d}": [
+            {"id": f"t{i}", "title": "A" * 140, "tag": "Study", "done": False}
+            for i in range(45)
+        ]
+        for d in range(1, 27)
+    }
+    over_tasks_bytes = json.dumps({"version": 1, "tasks": over_tasks}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert len(over_tasks_bytes) <= mod.MAX_BYTES
+    w_over = subprocess.run(["python3", reader_path, "--write"], input=over_tasks_bytes, env=env_ok, capture_output=True)
+    assert w_over.returncode == 2
+    # Previously saved cjk task on disk must remain untouched
+    r_after = subprocess.run(["python3", reader_path], env=env_ok, capture_output=True)
+    assert r_after.returncode == 0
+    assert json.loads(r_after.stdout.decode("utf-8"))["tasks"]["2026-12-08"][0]["id"] == "cjk1"
+
+    # 7. Oversized full payload (> MAX_BYTES) is rejected cleanly without touching state
     big_days = {
         f"2026-{(m):02d}-{(d):02d}": [
             {"id": f"t{i}", "title": "A" * 140, "tag": "Study", "done": False}

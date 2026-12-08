@@ -157,6 +157,12 @@ def write_verified(raw_bytes, home_dir=None, subpath=STATE_SUBPATH):
     if state is None:
         return reject("payload is not a valid state object")
 
+    tasks_obj = state.get("tasks")
+    if isinstance(tasks_obj, dict):
+        tasks_bytes = len(json.dumps(tasks_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        if tasks_bytes > MAX_TASKS_BYTES:
+            return reject("tasks exceed %d bytes" % MAX_TASKS_BYTES)
+
     if home_dir is None:
         home_dir = os.path.expanduser("~")
     dfd = open_verified_dir_chain(home_dir, subpath, create_missing=True)
@@ -165,8 +171,9 @@ def write_verified(raw_bytes, home_dir=None, subpath=STATE_SUBPATH):
     if dfd is None:
         return reject("unable to verify state dir")
 
-    payload = (json.dumps(state, separators=(",", ":")) + "\n").encode("utf-8")
+    payload = (json.dumps(state, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
     if len(payload) > MAX_BYTES:
+        os.close(dfd)
         return reject("serialized state exceeds %d bytes" % MAX_BYTES)
     tmp_name = ".state.json.tmp.%d.%s" % (os.getpid(), secrets.token_hex(4))
     fd = None
@@ -292,9 +299,6 @@ def sanitize_tasks(raw_tasks):
             })
         if items:
             clean[k] = items
-    while clean and len(json.dumps(clean, separators=(",", ":")).encode("utf-8")) > MAX_TASKS_BYTES:
-        oldest = min(clean.keys())
-        del clean[oldest]
     return clean
 
 
@@ -365,7 +369,7 @@ def main():
     state = sanitize(result)
     if state is None:
         return reject("state file is not a valid state object")
-    sys.stdout.write(json.dumps(state, separators=(",", ":")))
+    sys.stdout.write(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
     return 0
 
 

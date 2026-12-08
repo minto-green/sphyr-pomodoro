@@ -516,7 +516,6 @@ function computeStreakStats(history, todayDate) {
 // ---- Daily Taskpad, Tags & 30-Day Pie Chart
 
 var STATE_MAX_BYTES = 256 * 1024
-var STATE_EDIT_BUDGET = 248 * 1024
 var TASKS_MAX_BYTES = 200 * 1024
 
 function utf8ByteLength(str) {
@@ -545,7 +544,7 @@ function checkStateBudget(stateObj) {
   var totalBytes = utf8ByteLength(JSON.stringify(obj) + "\n")
   var reason = ""
   if (taskBytes > TASKS_MAX_BYTES) reason = "tasks"
-  else if (totalBytes > STATE_EDIT_BUDGET) reason = "total"
+  else if (totalBytes > STATE_MAX_BYTES) reason = "total"
   return {
     ok: reason === "",
     taskBytes: taskBytes,
